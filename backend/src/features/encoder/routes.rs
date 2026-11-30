@@ -75,10 +75,44 @@ async fn create_preset(
     Json(payload): Json<CreatePresetRequest>,
 ) -> Result<Json<EncodingPreset>, AppError> {
     let video_codec = payload.video_codec.unwrap_or_else(|| "libx265".into());
-    let preset = payload.preset.unwrap_or_else(|| "medium".into());
+    let preset = payload.preset.unwrap_or_else(|| {
+        if video_codec.eq_ignore_ascii_case("libsvtav1") {
+            "6".into()
+        } else {
+            "medium".into()
+        }
+    });
     let crf = payload.crf.unwrap_or(24);
-    let audio_codec = payload.audio_codec.unwrap_or_else(|| "copy".into());
-    let audio_bitrate = payload.audio_bitrate.or_else(|| Some("160k".into()));
+    let target_resolution = payload.target_resolution.and_then(|res| {
+        let trimmed = res.trim().to_string();
+        let lower = trimmed.to_lowercase();
+        if trimmed.is_empty() || matches!(lower.as_str(), "source" | "original" | "same") {
+            None
+        } else {
+            Some(trimmed)
+        }
+    });
+    let audio_codec = payload
+        .audio_codec
+        .map(|ac| {
+            let trimmed = ac.trim().to_string();
+            let lower = trimmed.to_lowercase();
+            if trimmed.is_empty() || matches!(lower.as_str(), "copy" | "source" | "original" | "same") {
+                "copy".into()
+            } else {
+                trimmed
+            }
+        })
+        .unwrap_or_else(|| "copy".into());
+    let audio_bitrate = if audio_codec == "copy" || audio_codec.eq_ignore_ascii_case("flac") {
+        None
+    } else {
+        payload
+            .audio_bitrate
+            .map(|ab| ab.trim().to_string())
+            .filter(|ab| !ab.is_empty())
+            .or_else(|| Some("160k".into()))
+    };
     let container = payload.container.unwrap_or_else(|| "mkv".into());
     let is_default = payload.is_default.unwrap_or(false);
 
@@ -104,7 +138,7 @@ async fn create_preset(
     .bind(video_codec)
     .bind(preset)
     .bind(crf)
-    .bind(payload.target_resolution)
+    .bind(target_resolution)
     .bind(audio_codec)
     .bind(audio_bitrate)
     .bind(container)
@@ -230,12 +264,20 @@ pub async fn queue_job_internal(
     let target_file_path = match payload.target_file_path {
         Some(target) => target,
         None => {
+            let container: String = sqlx::query_scalar("SELECT container FROM encoding_presets WHERE id = $1")
+                .bind(preset_id)
+                .fetch_optional(&state.db)
+                .await?
+                .unwrap_or_else(|| "mkv".into());
+            let ext = container.trim().trim_start_matches('.');
+            let ext = if ext.is_empty() { "mkv" } else { ext };
+
             let source_path = Path::new(&payload.source_file_path);
             let stem = source_path
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("video");
-            let target_filename = format!("{stem}_encoded.mkv");
+            let target_filename = format!("{stem}_encoded.{ext}");
             state.config.temp_encode_dir.join(target_filename).to_string_lossy().to_string()
         }
     };
