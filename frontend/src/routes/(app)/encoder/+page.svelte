@@ -15,6 +15,7 @@
     X,
     CheckCircle2,
     Play,
+    Pencil,
     Trash2,
     Activity,
     HardDrive,
@@ -34,7 +35,9 @@
 
   // Preset Modal state
   let isPresetsModalOpen = $state(false);
-  let isCreatingPreset = $state(false);
+  let editingPresetId = $state<string | null>(null);
+  let deletingPresetId = $state<string | null>(null);
+  let isSavingPreset = $state(false);
   let presetError = $state<string | null>(null);
   let presetName = $state('');
   let presetDesc = $state('');
@@ -48,6 +51,50 @@
   let presetContainer = $state('mkv');
   let presetCustomArgs = $state('');
   let presetIsDefault = $state(false);
+
+  const STANDARD_RESOLUTIONS = ['3840x2160', '1920x1080', '1280x720', '854x480'];
+
+  function resetPresetForm() {
+    editingPresetId = null;
+    presetError = null;
+    presetName = '';
+    presetDesc = '';
+    presetCodec = 'libx265';
+    presetSpeed = 'medium';
+    presetCrf = 24;
+    presetResMode = 'source';
+    presetCustomRes = '1280x720';
+    presetAudio = 'copy';
+    presetAudioBitrate = '160k';
+    presetContainer = 'mkv';
+    presetCustomArgs = '';
+    presetIsDefault = false;
+  }
+
+  function startEditPreset(preset: EncodingPreset) {
+    editingPresetId = preset.id;
+    presetError = null;
+    presetName = preset.name;
+    presetDesc = preset.description ?? '';
+    presetCodec = preset.video_codec;
+    presetSpeed = preset.preset;
+    presetCrf = preset.crf;
+
+    if (!preset.target_resolution) {
+      presetResMode = 'source';
+    } else if (STANDARD_RESOLUTIONS.includes(preset.target_resolution)) {
+      presetResMode = preset.target_resolution;
+    } else {
+      presetResMode = 'custom';
+      presetCustomRes = preset.target_resolution;
+    }
+
+    presetAudio = preset.audio_codec === 'opus' ? 'libopus' : preset.audio_codec;
+    presetAudioBitrate = preset.audio_bitrate || '160k';
+    presetContainer = preset.container;
+    presetCustomArgs = preset.custom_ffmpeg_args ?? '';
+    presetIsDefault = preset.is_default;
+  }
 
   const isAv1Codec = $derived(presetCodec === 'libsvtav1' || presetCodec === 'libaom-av1');
 
@@ -136,7 +183,7 @@
     }
   }
 
-  async function handleCreatePreset(e: Event) {
+  async function handleSavePreset(e: Event) {
     e.preventDefault();
     if (!presetName.trim()) return;
 
@@ -147,33 +194,52 @@
           ? presetCustomRes.trim() || undefined
           : presetResMode;
 
-    isCreatingPreset = true;
+    const payload = {
+      name: presetName.trim(),
+      description: presetDesc.trim() || undefined,
+      video_codec: presetCodec,
+      preset: presetSpeed,
+      crf: presetCrf,
+      target_resolution: resolvedResolution,
+      audio_codec: presetAudio,
+      audio_bitrate:
+        presetAudio !== 'copy' && presetAudio !== 'flac'
+          ? presetAudioBitrate
+          : undefined,
+      container: presetContainer,
+      custom_ffmpeg_args: presetCustomArgs.trim() || undefined,
+      is_default: presetIsDefault,
+    };
+
+    isSavingPreset = true;
     presetError = null;
     try {
-      await encoder.createPreset({
-        name: presetName.trim(),
-        description: presetDesc.trim() || undefined,
-        video_codec: presetCodec,
-        preset: presetSpeed,
-        crf: presetCrf,
-        target_resolution: resolvedResolution,
-        audio_codec: presetAudio,
-        audio_bitrate:
-          presetAudio !== 'copy' && presetAudio !== 'flac'
-            ? presetAudioBitrate
-            : undefined,
-        container: presetContainer,
-        custom_ffmpeg_args: presetCustomArgs.trim() || undefined,
-        is_default: presetIsDefault,
-      });
-      presetName = '';
-      presetDesc = '';
-      presetCustomArgs = '';
-      presetIsDefault = false;
+      if (editingPresetId) {
+        await encoder.updatePreset(editingPresetId, payload);
+      } else {
+        await encoder.createPreset(payload);
+      }
+      resetPresetForm();
     } catch (err: any) {
-      presetError = err.message || 'Failed to create preset';
+      presetError = err.message || (editingPresetId ? 'Failed to update preset' : 'Failed to create preset');
     } finally {
-      isCreatingPreset = false;
+      isSavingPreset = false;
+    }
+  }
+
+  async function handleDeletePreset(preset: EncodingPreset) {
+    if (!confirm(`Delete preset "${preset.name}"?`)) return;
+    deletingPresetId = preset.id;
+    presetError = null;
+    try {
+      await encoder.deletePreset(preset.id);
+      if (editingPresetId === preset.id) {
+        resetPresetForm();
+      }
+    } catch (err: any) {
+      presetError = err.message || 'Failed to delete preset';
+    } finally {
+      deletingPresetId = null;
     }
   }
 
@@ -667,25 +733,57 @@
       <!-- Presets List -->
       <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
         {#each encoder.presets as preset}
-          <div class="p-3.5 glass-panel rounded-2xl flex items-center justify-between text-xs font-mono border border-slate-200/60 dark:border-white/5">
-            <div>
+          <div class="p-3.5 glass-panel rounded-2xl flex items-center justify-between gap-3 text-xs font-mono border {editingPresetId === preset.id ? 'border-purple-500/60 bg-purple-500/5' : 'border-slate-200/60 dark:border-white/5'}">
+            <div class="min-w-0">
               <div class="flex items-center gap-2">
-                <span class="font-bold text-slate-900 dark:text-white">{preset.name}</span>
+                <span class="font-bold text-slate-900 dark:text-white truncate">{preset.name}</span>
                 {#if preset.is_default}
-                  <span class="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-600 dark:text-purple-300 text-[10px] font-bold border border-purple-500/30">DEFAULT</span>
+                  <span class="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-600 dark:text-purple-300 text-[10px] font-bold border border-purple-500/30 shrink-0">DEFAULT</span>
                 {/if}
               </div>
               <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                 {preset.video_codec} • {preset.preset} • CRF {preset.crf} • {preset.target_resolution || 'same as source'} • Audio: {preset.audio_codec === 'copy' ? 'copy (source)' : `${preset.audio_codec}${preset.audio_bitrate ? ` (${preset.audio_bitrate})` : ''}`} • {preset.container}
               </div>
             </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onclick={() => startEditPreset(preset)}
+                title="Edit preset"
+                class="btn-expressive p-2 rounded-xl glass-pill text-slate-500 hover:text-purple-600 dark:text-slate-300 dark:hover:text-purple-300 cursor-pointer"
+              >
+                <Pencil class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onclick={() => handleDeletePreset(preset)}
+                disabled={deletingPresetId === preset.id}
+                title="Delete preset"
+                class="btn-expressive p-2 rounded-xl glass-pill text-slate-500 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-400 disabled:opacity-40 cursor-pointer"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         {/each}
       </div>
 
-      <!-- Add New Preset Form -->
-      <form onsubmit={handleCreatePreset} class="p-4.5 glass-panel rounded-2xl border border-slate-200/60 dark:border-white/5 space-y-3.5 text-xs font-mono">
-        <h4 class="font-bold uppercase text-[11px] text-purple-600 dark:text-purple-300 tracking-wider">Create Custom Preset</h4>
+      <!-- Create / Edit Preset Form -->
+      <form onsubmit={handleSavePreset} class="p-4.5 glass-panel rounded-2xl border border-slate-200/60 dark:border-white/5 space-y-3.5 text-xs font-mono">
+        <div class="flex items-center justify-between gap-2">
+          <h4 class="font-bold uppercase text-[11px] text-purple-600 dark:text-purple-300 tracking-wider">
+            {editingPresetId ? 'Edit Preset' : 'Create Custom Preset'}
+          </h4>
+          {#if editingPresetId}
+            <button
+              type="button"
+              onclick={resetPresetForm}
+              class="text-[11px] text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white underline cursor-pointer"
+            >
+              Cancel Edit
+            </button>
+          {/if}
+        </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="space-y-1">
@@ -865,13 +963,22 @@
           </div>
         {/if}
 
-        <div class="flex justify-end pt-2">
+        <div class="flex justify-end gap-2 pt-2">
+          {#if editingPresetId}
+            <button
+              type="button"
+              onclick={resetPresetForm}
+              class="btn-expressive px-4 py-2 rounded-2xl glass-pill text-slate-700 dark:text-slate-300 cursor-pointer"
+            >
+              Cancel
+            </button>
+          {/if}
           <button
             type="submit"
-            disabled={isCreatingPreset || !presetName.trim()}
+            disabled={isSavingPreset || !presetName.trim()}
             class="btn-expressive px-5 py-2 rounded-2xl bg-purple-500 hover:bg-purple-600 text-white font-bold disabled:opacity-40 cursor-pointer shadow-[0_0_15px_rgba(168,85,247,0.3)]"
           >
-            Save Preset
+            {isSavingPreset ? 'Saving...' : editingPresetId ? 'Update Preset' : 'Save Preset'}
           </button>
         </div>
       </form>

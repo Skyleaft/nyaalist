@@ -213,6 +213,15 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload)
       }),
+    updatePreset: (id: string, payload: CreatePresetRequest) =>
+      request<EncodingPreset>(`/encoder/presets/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      }),
+    deletePreset: (id: string) =>
+      request<{ status: string; message: string; id: string }>(`/encoder/presets/${id}`, {
+        method: 'DELETE'
+      }),
     getJobs: (status?: string) => {
       const sp = new URLSearchParams();
       if (status && status !== 'ALL') sp.set('status', status);
