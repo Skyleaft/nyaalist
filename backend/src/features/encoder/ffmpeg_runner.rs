@@ -194,6 +194,73 @@ pub async fn probe_duration(ffprobe_path: &str, file_path: &str) -> f32 {
     }
 }
 
+/// Maps encoder preset/speed values to codec-specific FFmpeg arguments.
+/// For example, `libsvtav1` requires an integer `-preset` (-1..13) rather than `"medium"`.
+fn resolve_codec_preset_args(video_codec: &str, preset: &str) -> Vec<String> {
+    let codec = video_codec.trim().to_lowercase();
+    let trimmed = preset.trim();
+    let lower = trimmed.to_lowercase();
+
+    match codec.as_str() {
+        "libsvtav1" => {
+            let svt_preset = if let Ok(n) = trimmed.parse::<i32>() {
+                n.clamp(-1, 13).to_string()
+            } else {
+                match lower.as_str() {
+                    "ultrafast" => "12",
+                    "superfast" => "11",
+                    "veryfast" => "10",
+                    "faster" => "9",
+                    "fast" => "8",
+                    "medium" => "6",
+                    "slow" => "4",
+                    "slower" => "2",
+                    "veryslow" => "1",
+                    "placebo" => "0",
+                    _ => "6",
+                }
+                .to_string()
+            };
+            vec!["-preset".into(), svt_preset]
+        }
+        "libaom-av1" => {
+            let cpu_used = if let Ok(n) = trimmed.parse::<i32>() {
+                n.clamp(0, 8).to_string()
+            } else {
+                match lower.as_str() {
+                    "ultrafast" | "superfast" => "8",
+                    "veryfast" | "faster" => "7",
+                    "fast" => "6",
+                    "medium" => "4",
+                    "slow" => "2",
+                    "slower" | "veryslow" | "placebo" => "1",
+                    _ => "4",
+                }
+                .to_string()
+            };
+            vec!["-cpu-used".into(), cpu_used]
+        }
+        "librav1e" => {
+            let speed = if let Ok(n) = trimmed.parse::<i32>() {
+                n.clamp(0, 10).to_string()
+            } else {
+                match lower.as_str() {
+                    "ultrafast" | "superfast" => "10",
+                    "veryfast" | "faster" => "8",
+                    "fast" => "7",
+                    "medium" => "5",
+                    "slow" => "3",
+                    "slower" | "veryslow" | "placebo" => "1",
+                    _ => "5",
+                }
+                .to_string()
+            };
+            vec!["-speed".into(), speed]
+        }
+        _ => vec!["-preset".into(), trimmed.to_string()],
+    }
+}
+
 /// Constructs FFmpeg arguments from job and preset
 pub fn build_ffmpeg_args(job: &EncodingJob, preset: &EncodingPreset) -> Vec<String> {
     let mut args = vec![
@@ -202,27 +269,44 @@ pub fn build_ffmpeg_args(job: &EncodingJob, preset: &EncodingPreset) -> Vec<Stri
         job.source_file_path.clone(),
         "-c:v".into(),
         preset.video_codec.clone(),
-        "-preset".into(),
-        preset.preset.clone(),
-        "-crf".into(),
-        preset.crf.to_string(),
     ];
 
+    args.extend(resolve_codec_preset_args(&preset.video_codec, &preset.preset));
+    args.push("-crf".into());
+    args.push(preset.crf.to_string());
+
     if let Some(res) = &preset.target_resolution {
-        if !res.is_empty() {
-            let scale = res.replace('x', ":");
+        let trimmed = res.trim();
+        let lower = trimmed.to_lowercase();
+        if !trimmed.is_empty() && !matches!(lower.as_str(), "source" | "original" | "same") {
+            let scale = trimmed.replace('x', ":");
             args.push("-vf".into());
             args.push(format!("scale={scale}"));
         }
     }
 
-    args.push("-c:a".into());
-    args.push(preset.audio_codec.clone());
+    let audio_trimmed = preset.audio_codec.trim();
+    let audio_lower = audio_trimmed.to_lowercase();
+    let effective_audio_codec = if audio_trimmed.is_empty()
+        || matches!(audio_lower.as_str(), "copy" | "source" | "original" | "same")
+    {
+        "copy"
+    } else if audio_lower == "opus" {
+        "libopus"
+    } else {
+        audio_trimmed
+    };
 
-    if let Some(ab) = &preset.audio_bitrate {
-        if !ab.is_empty() && preset.audio_codec != "copy" {
-            args.push("-b:a".into());
-            args.push(ab.clone());
+    args.push("-c:a".into());
+    args.push(effective_audio_codec.into());
+
+    if effective_audio_codec != "copy" && effective_audio_codec != "flac" {
+        if let Some(ab) = &preset.audio_bitrate {
+            let ab_trimmed = ab.trim();
+            if !ab_trimmed.is_empty() {
+                args.push("-b:a".into());
+                args.push(ab_trimmed.into());
+            }
         }
     }
 
@@ -633,5 +717,68 @@ mod tests {
         assert!(args.contains(&"-map".to_string()));
         assert!(args.contains(&"0".to_string()));
         assert_eq!(args.last().unwrap(), "output.mkv");
+    }
+
+    #[test]
+    fn test_build_ffmpeg_args_av1_and_source_options() {
+        let job = EncodingJob {
+            id: Uuid::new_v4(),
+            source_file_path: "input.mkv".into(),
+            target_file_path: "output.mkv".into(),
+            preset_id: Uuid::new_v4(),
+            status: "QUEUED".into(),
+            progress_pct: 0.0,
+            current_frame: 0,
+            total_frames: None,
+            fps: 0.0,
+            current_time_sec: 0.0,
+            total_duration_sec: 0.0,
+            speed: 0.0,
+            source_size_bytes: 100,
+            encoded_size_bytes: 0,
+            eta_seconds: None,
+            error_message: None,
+            created_at: chrono::Utc::now(),
+            started_at: None,
+            completed_at: None,
+        };
+
+        // AV1 (libsvtav1) with "medium" preset should map to integer "6",
+        // "source" resolution should omit -vf, and audio codec "opus" should map to "libopus" with bitrate.
+        let av1_preset = EncodingPreset {
+            id: Uuid::new_v4(),
+            name: "AV1 Source".into(),
+            description: None,
+            video_codec: "libsvtav1".into(),
+            preset: "medium".into(),
+            crf: 30,
+            target_resolution: Some("source".into()),
+            audio_codec: "opus".into(),
+            audio_bitrate: Some("128k".into()),
+            container: "mkv".into(),
+            custom_ffmpeg_args: None,
+            is_default: false,
+            created_at: chrono::Utc::now(),
+        };
+
+        let args = build_ffmpeg_args(&job, &av1_preset);
+        let preset_idx = args.iter().position(|a| a == "-preset").unwrap();
+        assert_eq!(args[preset_idx + 1], "6");
+        assert!(!args.contains(&"-vf".to_string()));
+        let audio_idx = args.iter().position(|a| a == "-c:a").unwrap();
+        assert_eq!(args[audio_idx + 1], "libopus");
+        let bitrate_idx = args.iter().position(|a| a == "-b:a").unwrap();
+        assert_eq!(args[bitrate_idx + 1], "128k");
+
+        // Numeric SVT-AV1 preset should pass through directly
+        let mut numeric_av1 = av1_preset.clone();
+        numeric_av1.preset = "8".into();
+        numeric_av1.audio_codec = "source".into();
+        let args_num = build_ffmpeg_args(&job, &numeric_av1);
+        let preset_idx = args_num.iter().position(|a| a == "-preset").unwrap();
+        assert_eq!(args_num[preset_idx + 1], "8");
+        let audio_idx = args_num.iter().position(|a| a == "-c:a").unwrap();
+        assert_eq!(args_num[audio_idx + 1], "copy");
+        assert!(!args_num.contains(&"-b:a".to_string()));
     }
 }

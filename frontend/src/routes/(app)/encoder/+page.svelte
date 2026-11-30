@@ -41,10 +41,32 @@
   let presetCodec = $state('libx265');
   let presetSpeed = $state('medium');
   let presetCrf = $state(24);
-  let presetRes = $state('1280x720');
+  let presetResMode = $state('source');
+  let presetCustomRes = $state('1280x720');
   let presetAudio = $state('copy');
+  let presetAudioBitrate = $state('160k');
   let presetContainer = $state('mkv');
+  let presetCustomArgs = $state('');
   let presetIsDefault = $state(false);
+
+  const isAv1Codec = $derived(presetCodec === 'libsvtav1' || presetCodec === 'libaom-av1');
+
+  function handleCodecChange(newCodec: string) {
+    presetCodec = newCodec;
+    if (newCodec === 'libsvtav1') {
+      presetSpeed = '6';
+      presetCrf = 30;
+    } else if (newCodec === 'libaom-av1') {
+      presetSpeed = '4';
+      presetCrf = 30;
+    } else if (newCodec === 'libx264') {
+      presetSpeed = 'medium';
+      presetCrf = 21;
+    } else {
+      presetSpeed = 'medium';
+      presetCrf = 24;
+    }
+  }
 
   onMount(() => {
     encoder.init();
@@ -118,6 +140,13 @@
     e.preventDefault();
     if (!presetName.trim()) return;
 
+    const resolvedResolution =
+      presetResMode === 'source'
+        ? undefined
+        : presetResMode === 'custom'
+          ? presetCustomRes.trim() || undefined
+          : presetResMode;
+
     isCreatingPreset = true;
     presetError = null;
     try {
@@ -127,13 +156,19 @@
         video_codec: presetCodec,
         preset: presetSpeed,
         crf: presetCrf,
-        target_resolution: presetRes.trim() || undefined,
+        target_resolution: resolvedResolution,
         audio_codec: presetAudio,
+        audio_bitrate:
+          presetAudio !== 'copy' && presetAudio !== 'flac'
+            ? presetAudioBitrate
+            : undefined,
         container: presetContainer,
+        custom_ffmpeg_args: presetCustomArgs.trim() || undefined,
         is_default: presetIsDefault,
       });
       presetName = '';
       presetDesc = '';
+      presetCustomArgs = '';
       presetIsDefault = false;
     } catch (err: any) {
       presetError = err.message || 'Failed to create preset';
@@ -614,7 +649,7 @@
   >
     <div
       transition:scale={{ duration: 260, start: 0.94, opacity: 0, easing: cubicOut }}
-      class="glass-panel-elevated rounded-3xl p-6 max-w-2xl w-full shadow-2xl relative space-y-5 border border-slate-200/80 dark:border-white/15"
+      class="glass-panel-elevated rounded-3xl p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl relative space-y-5 border border-slate-200/80 dark:border-white/15"
     >
       <div class="flex justify-between items-center">
         <h3 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -630,7 +665,7 @@
       </div>
 
       <!-- Presets List -->
-      <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+      <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
         {#each encoder.presets as preset}
           <div class="p-3.5 glass-panel rounded-2xl flex items-center justify-between text-xs font-mono border border-slate-200/60 dark:border-white/5">
             <div>
@@ -641,7 +676,7 @@
                 {/if}
               </div>
               <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                {preset.video_codec} • {preset.preset} • CRF {preset.crf} • {preset.target_resolution || 'source'} • Audio: {preset.audio_codec}
+                {preset.video_codec} • {preset.preset} • CRF {preset.crf} • {preset.target_resolution || 'same as source'} • Audio: {preset.audio_codec === 'copy' ? 'copy (source)' : `${preset.audio_codec}${preset.audio_bitrate ? ` (${preset.audio_bitrate})` : ''}`} • {preset.container}
               </div>
             </div>
           </div>
@@ -660,58 +695,158 @@
               type="text"
               required
               bind:value={presetName}
-              placeholder="e.g. 720p x265 Anime"
+              placeholder="e.g. 1080p AV1 Anime"
               class="glass-input w-full rounded-xl px-3 py-2"
             />
           </div>
           <div class="space-y-1">
-            <label for="p-res" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">RESOLUTION</label>
-            <input
-              id="p-res"
-              type="text"
-              bind:value={presetRes}
-              placeholder="1280x720 (empty for source)"
-              class="glass-input w-full rounded-xl px-3 py-2"
-            />
+            <label for="p-res-mode" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">VIDEO RESOLUTION</label>
+            <select
+              id="p-res-mode"
+              bind:value={presetResMode}
+              class="glass-input w-full rounded-xl px-2.5 py-2"
+            >
+              <option value="source" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Same as Source</option>
+              <option value="3840x2160" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">4K (3840x2160)</option>
+              <option value="1920x1080" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">1080p (1920x1080)</option>
+              <option value="1280x720" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">720p (1280x720)</option>
+              <option value="854x480" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">480p (854x480)</option>
+              <option value="custom" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Custom (WxH)...</option>
+            </select>
           </div>
         </div>
 
-        <div class="grid grid-cols-3 gap-3">
+        {#if presetResMode === 'custom'}
           <div class="space-y-1">
-            <label for="p-codec" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">CODEC</label>
+            <label for="p-res-custom" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">CUSTOM RESOLUTION (WxH or scale filter)</label>
+            <input
+              id="p-res-custom"
+              type="text"
+              bind:value={presetCustomRes}
+              placeholder="e.g. 1280x720 or 1280:-2"
+              class="glass-input w-full rounded-xl px-3 py-2"
+            />
+          </div>
+        {/if}
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="space-y-1">
+            <label for="p-codec" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">VIDEO CODEC</label>
             <select
               id="p-codec"
-              bind:value={presetCodec}
+              value={presetCodec}
+              onchange={(e) => handleCodecChange(e.currentTarget.value)}
               class="glass-input w-full rounded-xl px-2.5 py-2"
             >
               <option value="libx265" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">libx265 (HEVC)</option>
               <option value="libx264" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">libx264 (AVC)</option>
               <option value="libsvtav1" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">libsvtav1 (AV1)</option>
+              <option value="libaom-av1" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">libaom-av1 (AV1)</option>
             </select>
           </div>
           <div class="space-y-1">
-            <label for="p-crf" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">CRF (18-28)</label>
+            <label for="p-crf" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">
+              CRF ({isAv1Codec ? '0-63' : '0-51'})
+            </label>
             <input
               id="p-crf"
               type="number"
               bind:value={presetCrf}
               min="0"
-              max="51"
+              max={isAv1Codec ? 63 : 51}
               class="glass-input w-full rounded-xl px-3 py-2"
             />
           </div>
           <div class="space-y-1">
-            <label for="p-speed" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">SPEED</label>
+            <label for="p-speed" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">
+              {isAv1Codec ? 'SPEED / PRESET' : 'SPEED'}
+            </label>
             <select
               id="p-speed"
               bind:value={presetSpeed}
               class="glass-input w-full rounded-xl px-2.5 py-2"
             >
-              <option value="fast" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">fast</option>
-              <option value="medium" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">medium</option>
-              <option value="slow" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">slow</option>
+              {#if presetCodec === 'libsvtav1'}
+                <option value="10" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">10 (Very Fast)</option>
+                <option value="8" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">8 (Fast)</option>
+                <option value="6" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">6 (Medium / Balanced)</option>
+                <option value="4" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">4 (Slow / High Quality)</option>
+                <option value="2" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">2 (Very Slow)</option>
+              {:else if presetCodec === 'libaom-av1'}
+                <option value="8" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">8 (Very Fast)</option>
+                <option value="6" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">6 (Fast)</option>
+                <option value="4" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">4 (Medium)</option>
+                <option value="2" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">2 (Slow)</option>
+              {:else}
+                <option value="ultrafast" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">ultrafast</option>
+                <option value="superfast" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">superfast</option>
+                <option value="veryfast" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">veryfast</option>
+                <option value="faster" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">faster</option>
+                <option value="fast" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">fast</option>
+                <option value="medium" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">medium</option>
+                <option value="slow" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">slow</option>
+                <option value="slower" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">slower</option>
+                <option value="veryslow" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">veryslow</option>
+              {/if}
             </select>
           </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="space-y-1">
+            <label for="p-audio" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">AUDIO CODEC</label>
+            <select
+              id="p-audio"
+              bind:value={presetAudio}
+              class="glass-input w-full rounded-xl px-2.5 py-2"
+            >
+              <option value="copy" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Same as Source (Copy)</option>
+              <option value="aac" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">AAC</option>
+              <option value="libopus" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Opus (libopus)</option>
+              <option value="flac" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">FLAC (Lossless)</option>
+              <option value="libmp3lame" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">MP3 (libmp3lame)</option>
+              <option value="ac3" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">AC3 (Dolby Digital)</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label for="p-audio-bitrate" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">AUDIO BITRATE</label>
+            <select
+              id="p-audio-bitrate"
+              bind:value={presetAudioBitrate}
+              disabled={presetAudio === 'copy' || presetAudio === 'flac'}
+              class="glass-input w-full rounded-xl px-2.5 py-2 disabled:opacity-40"
+            >
+              <option value="96k" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">96k</option>
+              <option value="128k" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">128k</option>
+              <option value="160k" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">160k</option>
+              <option value="192k" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">192k</option>
+              <option value="256k" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">256k</option>
+              <option value="320k" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">320k</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label for="p-container" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">CONTAINER</label>
+            <select
+              id="p-container"
+              bind:value={presetContainer}
+              class="glass-input w-full rounded-xl px-2.5 py-2"
+            >
+              <option value="mkv" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">MKV (Matroska)</option>
+              <option value="mp4" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">MP4</option>
+              <option value="webm" class="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">WebM</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <label for="p-custom-args" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">CUSTOM FFMPEG ARGS (OPTIONAL)</label>
+          <input
+            id="p-custom-args"
+            type="text"
+            bind:value={presetCustomArgs}
+            placeholder="e.g. -pix_fmt yuv420p10le -tune animation"
+            class="glass-input w-full rounded-xl px-3 py-2"
+          />
         </div>
 
         <div class="flex items-center gap-2 pt-1">
