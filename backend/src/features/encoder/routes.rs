@@ -1,7 +1,7 @@
 use std::path::Path;
 use axum::{
     extract::{Path as AxumPath, Query, State},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde_json::json;
@@ -18,6 +18,7 @@ use crate::features::encoder::models::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/presets", get(list_presets).post(create_preset))
+        .route("/presets/:id", put(update_preset).delete(delete_preset))
         .route("/jobs", get(list_jobs).post(queue_job))
         .route("/jobs/:id/cancel", post(cancel_job))
         .route("/jobs/:id", delete(delete_job))
@@ -70,10 +71,26 @@ async fn list_presets(
     Ok(Json(presets))
 }
 
-async fn create_preset(
-    State(state): State<AppState>,
-    Json(payload): Json<CreatePresetRequest>,
-) -> Result<Json<EncodingPreset>, AppError> {
+struct NormalizedPreset {
+    name: String,
+    description: Option<String>,
+    video_codec: String,
+    preset: String,
+    crf: i32,
+    target_resolution: Option<String>,
+    audio_codec: String,
+    audio_bitrate: Option<String>,
+    container: String,
+    custom_ffmpeg_args: Option<String>,
+    is_default: bool,
+}
+
+fn normalize_preset_payload(payload: CreatePresetRequest) -> Result<NormalizedPreset, AppError> {
+    let name = payload.name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("Preset name cannot be empty".into()));
+    }
+
     let video_codec = payload.video_codec.unwrap_or_else(|| "libx265".into());
     let preset = payload.preset.unwrap_or_else(|| {
         if video_codec.eq_ignore_ascii_case("libsvtav1") {
@@ -116,7 +133,28 @@ async fn create_preset(
     let container = payload.container.unwrap_or_else(|| "mkv".into());
     let is_default = payload.is_default.unwrap_or(false);
 
-    if is_default {
+    Ok(NormalizedPreset {
+        name,
+        description: payload.description,
+        video_codec,
+        preset,
+        crf,
+        target_resolution,
+        audio_codec,
+        audio_bitrate,
+        container,
+        custom_ffmpeg_args: payload.custom_ffmpeg_args,
+        is_default,
+    })
+}
+
+async fn create_preset(
+    State(state): State<AppState>,
+    Json(payload): Json<CreatePresetRequest>,
+) -> Result<Json<EncodingPreset>, AppError> {
+    let norm = normalize_preset_payload(payload)?;
+
+    if norm.is_default {
         let _ = sqlx::query("UPDATE encoding_presets SET is_default = FALSE WHERE is_default = TRUE")
             .execute(&state.db)
             .await;
@@ -133,21 +171,108 @@ async fn create_preset(
             audio_codec, audio_bitrate, container, custom_ffmpeg_args, is_default, created_at
         "#
     )
-    .bind(payload.name)
-    .bind(payload.description)
-    .bind(video_codec)
-    .bind(preset)
-    .bind(crf)
-    .bind(target_resolution)
-    .bind(audio_codec)
-    .bind(audio_bitrate)
-    .bind(container)
-    .bind(payload.custom_ffmpeg_args)
-    .bind(is_default)
+    .bind(norm.name)
+    .bind(norm.description)
+    .bind(norm.video_codec)
+    .bind(norm.preset)
+    .bind(norm.crf)
+    .bind(norm.target_resolution)
+    .bind(norm.audio_codec)
+    .bind(norm.audio_bitrate)
+    .bind(norm.container)
+    .bind(norm.custom_ffmpeg_args)
+    .bind(norm.is_default)
     .fetch_one(&state.db)
     .await?;
 
     Ok(Json(created))
+}
+
+async fn update_preset(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<Uuid>,
+    Json(payload): Json<CreatePresetRequest>,
+) -> Result<Json<EncodingPreset>, AppError> {
+    let norm = normalize_preset_payload(payload)?;
+
+    if norm.is_default {
+        let _ = sqlx::query(
+            "UPDATE encoding_presets SET is_default = FALSE WHERE is_default = TRUE AND id != $1"
+        )
+        .bind(id)
+        .execute(&state.db)
+        .await;
+    }
+
+    let updated = sqlx::query_as::<_, EncodingPreset>(
+        r#"
+        UPDATE encoding_presets
+        SET
+            name = $1,
+            description = $2,
+            video_codec = $3,
+            preset = $4,
+            crf = $5,
+            target_resolution = $6,
+            audio_codec = $7,
+            audio_bitrate = $8,
+            container = $9,
+            custom_ffmpeg_args = $10,
+            is_default = $11
+        WHERE id = $12
+        RETURNING
+            id, name, description, video_codec, preset, crf, target_resolution,
+            audio_codec, audio_bitrate, container, custom_ffmpeg_args, is_default, created_at
+        "#
+    )
+    .bind(norm.name)
+    .bind(norm.description)
+    .bind(norm.video_codec)
+    .bind(norm.preset)
+    .bind(norm.crf)
+    .bind(norm.target_resolution)
+    .bind(norm.audio_codec)
+    .bind(norm.audio_bitrate)
+    .bind(norm.container)
+    .bind(norm.custom_ffmpeg_args)
+    .bind(norm.is_default)
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Encoding preset not found".into()))?;
+
+    Ok(Json(updated))
+}
+
+async fn delete_preset(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<Uuid>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let job_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM encoding_jobs WHERE preset_id = $1")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?;
+
+    if job_count > 0 {
+        return Err(AppError::BadRequest(format!(
+            "Cannot delete preset: it is referenced by {job_count} encoding job(s). Delete those jobs first."
+        )));
+    }
+
+    let res = sqlx::query("DELETE FROM encoding_presets WHERE id = $1")
+        .bind(id)
+        .execute(&state.db)
+        .await?;
+
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound("Encoding preset not found".into()));
+    }
+
+    Ok(Json(json!({
+        "status": "success",
+        "message": "Encoding preset deleted",
+        "id": id
+    })))
 }
 
 async fn list_jobs(

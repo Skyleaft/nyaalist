@@ -310,8 +310,41 @@ pub fn build_ffmpeg_args(job: &EncodingJob, preset: &EncodingPreset) -> Vec<Stri
         }
     }
 
-    args.push("-c:s".into());
-    args.push("copy".into());
+    let target_ext = Path::new(&job.target_file_path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&preset.container)
+        .trim()
+        .to_lowercase();
+    let is_mp4_family = matches!(target_ext.as_str(), "mp4" | "m4v" | "mov");
+    let is_webm = target_ext == "webm";
+
+    let has_custom_map = preset
+        .custom_ffmpeg_args
+        .as_deref()
+        .map(|s| s.split_whitespace().any(|arg| arg == "-map"))
+        .unwrap_or(false);
+
+    if !has_custom_map {
+        args.extend([
+            "-map".into(),
+            "0:v:0".into(),
+            "-map".into(),
+            "0:a?".into(),
+        ]);
+        if !is_webm {
+            args.extend(["-map".into(), "0:s?".into()]);
+        }
+        if !is_mp4_family && !is_webm {
+            args.extend(["-map".into(), "0:t?".into(), "-c:t".into(), "copy".into()]);
+        }
+    }
+
+    if !is_webm {
+        args.push("-c:s".into());
+        args.push(if is_mp4_family { "mov_text" } else { "copy" }.into());
+    }
 
     if let Some(custom) = &preset.custom_ffmpeg_args {
         if !custom.trim().is_empty() {
@@ -780,5 +813,61 @@ mod tests {
         let audio_idx = args_num.iter().position(|a| a == "-c:a").unwrap();
         assert_eq!(args_num[audio_idx + 1], "copy");
         assert!(!args_num.contains(&"-b:a".to_string()));
+    }
+
+    #[test]
+    fn test_build_ffmpeg_args_copies_all_subs_and_attachments() {
+        let mut job = EncodingJob {
+            id: Uuid::new_v4(),
+            source_file_path: "input.mkv".into(),
+            target_file_path: "output.mkv".into(),
+            preset_id: Uuid::new_v4(),
+            status: "QUEUED".into(),
+            progress_pct: 0.0,
+            current_frame: 0,
+            total_frames: None,
+            fps: 0.0,
+            current_time_sec: 0.0,
+            total_duration_sec: 0.0,
+            speed: 0.0,
+            source_size_bytes: 100,
+            encoded_size_bytes: 0,
+            eta_seconds: None,
+            error_message: None,
+            created_at: chrono::Utc::now(),
+            started_at: None,
+            completed_at: None,
+        };
+
+        let mut preset = EncodingPreset {
+            id: Uuid::new_v4(),
+            name: "MKV Default".into(),
+            description: None,
+            video_codec: "libx265".into(),
+            preset: "medium".into(),
+            crf: 24,
+            target_resolution: None,
+            audio_codec: "copy".into(),
+            audio_bitrate: None,
+            container: "mkv".into(),
+            custom_ffmpeg_args: None,
+            is_default: true,
+            created_at: chrono::Utc::now(),
+        };
+
+        let mkv_args = build_ffmpeg_args(&job, &preset);
+        assert!(mkv_args.windows(2).any(|w| w == ["-map", "0:v:0"]));
+        assert!(mkv_args.windows(2).any(|w| w == ["-map", "0:a?"]));
+        assert!(mkv_args.windows(2).any(|w| w == ["-map", "0:s?"]));
+        assert!(mkv_args.windows(2).any(|w| w == ["-map", "0:t?"]));
+        assert!(mkv_args.windows(2).any(|w| w == ["-c:s", "copy"]));
+        assert!(mkv_args.windows(2).any(|w| w == ["-c:t", "copy"]));
+
+        job.target_file_path = "output.mp4".into();
+        preset.container = "mp4".into();
+        let mp4_args = build_ffmpeg_args(&job, &preset);
+        assert!(mp4_args.windows(2).any(|w| w == ["-map", "0:s?"]));
+        assert!(mp4_args.windows(2).any(|w| w == ["-c:s", "mov_text"]));
+        assert!(!mp4_args.contains(&"0:t?".to_string()));
     }
 }

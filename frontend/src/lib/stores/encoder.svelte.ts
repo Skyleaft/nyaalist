@@ -155,6 +155,17 @@ class EncoderStore {
     return preset;
   }
 
+  async updatePreset(id: string, req: CreatePresetRequest) {
+    const preset = await api.encoder.updatePreset(id, req);
+    await this.fetchPresets();
+    return preset;
+  }
+
+  async deletePreset(id: string) {
+    await api.encoder.deletePreset(id);
+    this.presets = this.presets.filter(p => p.id !== id);
+  }
+
   async cancelJob(id: string) {
     await api.encoder.cancelJob(id);
     const job = this.jobs.find(j => j.id === id);
