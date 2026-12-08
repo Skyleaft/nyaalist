@@ -116,7 +116,6 @@
   let translateLangCode = $state('ind');
   let translateConfiguredModel = $state<string | null>(null);
   let translateEmbedMode = $state<'mux_keep_original' | 'mux_replace'>('mux_keep_original');
-  let translateOutputPath = $state('');
   let isTranslating = $state(false);
   let translateError = $state<string | null>(null);
   let translateSuccess = $state<string | null>(null);
@@ -562,23 +561,10 @@
     }
   }
 
-  function updateTranslateOutputSuggestion() {
-    if (!translateTargetFile) return;
-    const source = translateTargetFile.current_path;
-    const lastDot = source.lastIndexOf('.');
-    const code = translateLangCode.trim() || 'sub';
-    if (lastDot > 0) {
-      translateOutputPath = `${source.substring(0, lastDot)} [${code}]${source.substring(lastDot)}`;
-    } else {
-      translateOutputPath = `${source} [${code}].mkv`;
-    }
-  }
-
   function handleTranslateLangChange() {
     const found = TARGET_LANGUAGE_OPTIONS.find((o) => o.label === translateLangPreset);
     if (found) {
       translateLangCode = found.code;
-      updateTranslateOutputSuggestion();
     }
   }
 
@@ -589,7 +575,6 @@
     translateTracks = [];
     translateWarnings = [];
     translateStreamIndex = null;
-    updateTranslateOutputSuggestion();
     isTranslateModalOpen = true;
 
     translateProbing = true;
@@ -627,8 +612,7 @@
         source_stream_index: translateStreamIndex ?? undefined,
         target_language: targetLang,
         target_language_code: translateLangCode.trim() || undefined,
-        embed_mode: translateEmbedMode,
-        target_file_path: translateOutputPath.trim() || undefined
+        embed_mode: translateEmbedMode
       });
       translateSuccess = `AI translation queued for "${translateTargetFile.original_filename}"!`;
       setTimeout(() => {
@@ -2250,7 +2234,6 @@
               id="lib-tr-code"
               type="text"
               bind:value={translateLangCode}
-              oninput={() => updateTranslateOutputSuggestion()}
               maxlength="8"
               class="glass-input w-full rounded-2xl px-3.5 py-2.5 lowercase"
             />
@@ -2276,16 +2259,6 @@
               Configured Model: <strong class="text-cyan-600 dark:text-cyan-300">{translateConfiguredModel}</strong> (managed in <a href="/settings" class="underline">Settings</a>)
             </div>
           {/if}
-        </div>
-
-        <div class="space-y-1.5">
-          <label for="lib-tr-target" class="block text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold">OUTPUT VIDEO PATH</label>
-          <input
-            id="lib-tr-target"
-            type="text"
-            bind:value={translateOutputPath}
-            class="glass-input w-full rounded-2xl px-3.5 py-2.5"
-          />
         </div>
 
         <div class="flex justify-end gap-3 pt-2">

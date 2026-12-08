@@ -37,7 +37,6 @@
   let isModalOpen = $state(false);
   let selectedLibraryFileId = $state<string>('');
   let sourceFilePath = $state('');
-  let targetFilePath = $state('');
   let targetLangPreset = $state<string>('Indonesian');
   let customTargetLang = $state('');
   let targetLangCode = $state('ind');
@@ -87,7 +86,6 @@
     const found = TARGET_LANGUAGE_OPTIONS.find(o => o.label === targetLangPreset);
     if (found) {
       targetLangCode = found.code;
-      updateSuggestedTargetPath();
     }
   }
 
@@ -96,23 +94,7 @@
     const item = library.items.find(f => f.id === selectedLibraryFileId);
     if (item) {
       sourceFilePath = item.current_path;
-      updateSuggestedTargetPath();
       probeSubtitles();
-    }
-  }
-
-  function updateSuggestedTargetPath() {
-    if (!sourceFilePath.trim()) {
-      targetFilePath = '';
-      return;
-    }
-    const src = sourceFilePath.trim();
-    const lastDot = src.lastIndexOf('.');
-    const code = targetLangCode.trim() || 'sub';
-    if (lastDot > 0) {
-      targetFilePath = `${src.substring(0, lastDot)} [${code}]${src.substring(lastDot)}`;
-    } else {
-      targetFilePath = `${src} [${code}].mkv`;
     }
   }
 
@@ -156,7 +138,6 @@
       await translator.queueJob({
         library_file_id: selectedLibraryFileId || undefined,
         source_file_path: sourceFilePath.trim(),
-        target_file_path: targetFilePath.trim() || undefined,
         source_stream_index: selectedStreamIndex ?? undefined,
         target_language: effectiveTargetLanguage,
         target_language_code: targetLangCode.trim() || undefined,
@@ -165,7 +146,6 @@
       isModalOpen = false;
       selectedLibraryFileId = '';
       sourceFilePath = '';
-      targetFilePath = '';
       probedTracks = [];
       selectedStreamIndex = null;
     } catch (err: any) {
@@ -519,9 +499,13 @@
               </h3>
 
               <div class="flex items-center gap-3 text-[11px] font-mono text-slate-500 dark:text-slate-400 flex-wrap">
-                <span class="truncate max-w-md" title={item.target_file_path}>
-                  Output: <strong class="text-slate-800 dark:text-slate-200">{item.target_filename}</strong>
-                </span>
+                {#if item.target_file_path !== item.source_file_path}
+                  <span class="truncate max-w-md" title={item.target_file_path}>
+                    Output: <strong class="text-slate-800 dark:text-slate-200">{item.target_filename}</strong>
+                  </span>
+                {:else}
+                  <span>In-place embed</span>
+                {/if}
                 {#if item.total_cues > 0}
                   <span>•</span>
                   <span>
@@ -659,7 +643,6 @@
               type="text"
               required
               bind:value={sourceFilePath}
-              oninput={() => updateSuggestedTargetPath()}
               placeholder="e.g. ./data/downloads/Anime - 01 [1080p].mkv"
               class="glass-input flex-1 rounded-2xl px-3.5 py-2.5"
             />
@@ -772,7 +755,6 @@
               id="tr-lang-code"
               type="text"
               bind:value={targetLangCode}
-              oninput={() => updateSuggestedTargetPath()}
               placeholder="ind"
               maxlength="8"
               class="glass-input w-full rounded-2xl px-3.5 py-2.5 lowercase"
@@ -805,20 +787,6 @@
               {/if}
             </div>
           {/if}
-        </div>
-
-        <!-- Target Output Video Path -->
-        <div class="space-y-1.5">
-          <label for="tr-target-path" class="block text-slate-600 dark:text-slate-400 font-bold uppercase text-[10px]">
-            OUTPUT VIDEO PATH (OPTIONAL)
-          </label>
-          <input
-            id="tr-target-path"
-            type="text"
-            bind:value={targetFilePath}
-            placeholder="Auto-generated next to source file if left empty"
-            class="glass-input w-full rounded-2xl px-3.5 py-2.5"
-          />
         </div>
 
         {#if queueError}
