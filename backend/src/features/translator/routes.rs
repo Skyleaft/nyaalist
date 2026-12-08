@@ -293,22 +293,8 @@ pub async fn queue_translation_internal(
         )));
     }
 
-    let target_file_path = match payload.target_file_path.filter(|s| !s.trim().is_empty()) {
-        Some(target) => target.trim().to_string(),
-        None => {
-            let stem = source_path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("video");
-            let ext = source_path
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("mkv");
-            let parent = source_path.parent().unwrap_or(&state.config.temp_encode_dir);
-            let filename = format!("{stem} [{target_language_code}].{ext}");
-            parent.join(filename).to_string_lossy().to_string()
-        }
-    };
+    let _ = payload.target_file_path;
+    let target_file_path = payload.source_file_path.clone();
 
     let source_language = payload
         .source_language
