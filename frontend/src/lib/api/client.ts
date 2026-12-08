@@ -159,8 +159,8 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(payload)
       }),
-    delete: (id: string) =>
-      request<{ status: string; id: string }>(`/library/files/${id}`, {
+    delete: (id: string, deleteFiles = false) =>
+      request<{ status: string; id: string }>(`/library/files/${id}?delete_files=${deleteFiles}`, {
         method: 'DELETE'
       }),
     encodeFile: (id: string, payload?: { preset_id?: string; target_file_path?: string }) =>

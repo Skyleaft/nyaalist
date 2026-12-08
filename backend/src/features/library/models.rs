@@ -72,3 +72,8 @@ pub struct LibraryFilesQuery {
     pub is_moved: Option<bool>,
     pub search: Option<String>,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeleteLibraryFileQuery {
+    pub delete_files: Option<bool>,
+}
