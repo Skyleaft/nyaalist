@@ -79,8 +79,10 @@
     description: string;
     confirmLabel: string;
     tone: 'cyan' | 'rose';
+    checkboxLabel?: string;
     onConfirm: () => Promise<void>;
   } | null>(null);
+  let deleteFilesOnDisk = $state(true);
   let isConfirmRunning = $state(false);
 
   // Details drawer/modal state
@@ -444,19 +446,25 @@
   function requestBatchDelete() {
     const count = selectedIds.size;
     if (count === 0) return;
+    deleteFilesOnDisk = true;
     confirmDialog = {
       title: `Untrack ${count} Selected File${count === 1 ? '' : 's'}?`,
-      description:
-        'This removes tracking metadata from Nyaalist for the selected entries. Actual video files on disk will NOT be deleted.',
+      description: 'This removes tracking metadata from Nyaalist for the selected entries.',
       confirmLabel: `Untrack ${count} File${count === 1 ? '' : 's'}`,
       tone: 'rose',
+      checkboxLabel: 'Also delete selected files from disk',
       onConfirm: async () => {
         const ids = Array.from(selectedIds);
         for (const id of ids) {
-          await library.deleteFile(id);
+          await library.deleteFile(id, deleteFilesOnDisk);
         }
         selectedIds = new Set();
-        showToast(`Removed tracking for ${ids.length} file${ids.length === 1 ? '' : 's'}`, 'info');
+        showToast(
+          deleteFilesOnDisk
+            ? `Untracked and deleted ${ids.length} file${ids.length === 1 ? '' : 's'} from disk`
+            : `Removed tracking for ${ids.length} file${ids.length === 1 ? '' : 's'}`,
+          'info'
+        );
       }
     };
   }
@@ -478,13 +486,15 @@
   }
 
   function requestDelete(item: LibraryFileItem) {
+    deleteFilesOnDisk = true;
     confirmDialog = {
       title: 'Untrack Media File?',
-      description: `Remove tracking for "${item.original_filename}"? The file on disk will NOT be deleted.`,
+      description: `Remove tracking for "${item.original_filename}"?`,
       confirmLabel: 'Untrack File',
       tone: 'rose',
+      checkboxLabel: 'Also delete file from disk',
       onConfirm: async () => {
-        await library.deleteFile(item.id);
+        await library.deleteFile(item.id, deleteFilesOnDisk);
         if (selectedIds.has(item.id)) {
           const next = new Set(selectedIds);
           next.delete(item.id);
@@ -493,7 +503,12 @@
         if (detailItem?.id === item.id) {
           detailItem = null;
         }
-        showToast(`Untracked "${item.original_filename}"`, 'info');
+        showToast(
+          deleteFilesOnDisk
+            ? `Untracked and deleted "${item.original_filename}" from disk`
+            : `Untracked "${item.original_filename}"`,
+          'info'
+        );
       }
     };
   }
@@ -1844,6 +1859,19 @@
           </p>
         </div>
       </div>
+
+      {#if confirmDialog.checkboxLabel}
+        <div class="p-3.5 glass-panel rounded-2xl border border-slate-200/60 dark:border-white/5">
+          <label class="flex items-center gap-2.5 text-xs font-mono text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              bind:checked={deleteFilesOnDisk}
+              class="rounded bg-slate-100 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-rose-500 focus:ring-0 w-4 h-4"
+            />
+            <span>{confirmDialog.checkboxLabel}</span>
+          </label>
+        </div>
+      {/if}
 
       <div class="flex justify-end gap-2.5 pt-2 text-xs font-mono">
         <button

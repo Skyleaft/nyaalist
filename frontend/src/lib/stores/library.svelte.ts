@@ -82,9 +82,9 @@ class LibraryStore {
     }
   }
 
-  async deleteFile(id: string) {
+  async deleteFile(id: string, deleteFiles = false) {
     try {
-      await api.library.delete(id);
+      await api.library.delete(id, deleteFiles);
       this.items = this.items.filter(i => i.id !== id);
     } catch (err: any) {
       this.error = err.message || 'Failed to remove file tracking';

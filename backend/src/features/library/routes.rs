@@ -14,8 +14,8 @@ use crate::core::state::AppState;
 use crate::features::encoder::models::{EncodingJob, QueueJobRequest};
 use crate::features::encoder::routes::queue_job_internal;
 use crate::features::library::models::{
-    AutoOrganizeRequest, EncodeFileRequest, LibraryFile, LibraryFileItem, LibraryFilesQuery, MoveFileRequest,
-    ScanDirectoryResult, TranslateFileRequest,
+    AutoOrganizeRequest, DeleteLibraryFileQuery, EncodeFileRequest, LibraryFile, LibraryFileItem,
+    LibraryFilesQuery, MoveFileRequest, ScanDirectoryResult, TranslateFileRequest,
 };
 use crate::features::library::organizer::{
     auto_organize_file, move_or_copy_file, scan_and_sync_downloads,
@@ -213,7 +213,30 @@ async fn auto_organize_endpoint(
 async fn delete_library_file(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<Uuid>,
+    Query(query): Query<DeleteLibraryFileQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let delete_files = query.delete_files.unwrap_or(false);
+
+    if delete_files {
+        let current_path: Option<String> =
+            sqlx::query_scalar("SELECT current_path FROM library_files WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&state.db)
+                .await?;
+
+        if let Some(path) = current_path {
+            match tokio::fs::remove_file(&path).await {
+                Ok(()) => info!("Deleted library file from disk: {}", path),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(AppError::Internal(format!(
+                        "Failed to delete file from disk '{path}': {e}"
+                    )));
+                }
+            }
+        }
+    }
+
     sqlx::query("DELETE FROM library_files WHERE id = $1")
         .bind(id)
         .execute(&state.db)
@@ -222,7 +245,8 @@ async fn delete_library_file(
     Ok(Json(json!({
         "status": "success",
         "message": "Library file removed from tracking",
-        "id": id
+        "id": id,
+        "delete_files": delete_files
     })))
 }
 
